@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentence memory study</title>
+<script src="https://unpkg.com/jspsych@7.3.4"></script>
+<script src="https://unpkg.com/@jspsych/plugin-html-keyboard-response@1.1.3"></script>
+<script src="https://unpkg.com/@jspsych/plugin-html-button-response@1.1.3"></script>
+<script src="https://unpkg.com/@jspsych/plugin-instructions@1.1.4"></script>
+<script src="https://unpkg.com/@jspsych/plugin-survey-text@1.1.3"></script>
+<script src="https://unpkg.com/@jspsych/plugin-call-function@1.1.3"></script>
+<link rel="stylesheet" href="https://unpkg.com/jspsych@7.3.4/css/jspsych.css">
+<script src="stimuli.js"></script>
+<style>
+  body { background: #fafafa; }
+  .jspsych-content { max-width: 760px; font-family: Georgia, "Times New Roman", serif; }
+  .sent   { font-size: 24px; line-height: 1.5; text-align: left; margin: 30px 0 18px; min-height: 3.2em; }
+  .label  { font-family: Helvetica, Arial, sans-serif; font-size: 16px; letter-spacing: .08em;
+            color: #444; text-align: left; }
+  .prompt { font-family: Helvetica, Arial, sans-serif; font-size: 16px; color: #666; text-align: left; }
+  .hint   { font-family: Helvetica, Arial, sans-serif; font-size: 14px; color: #888; margin-top: 24px; }
+  .q      { font-family: Helvetica, Arial, sans-serif; font-size: 18px; margin: 18px 0 8px; }
+  .instr  { text-align: left; font-family: Helvetica, Arial, sans-serif; font-size: 17px; line-height: 1.5; }
+  .instr h2 { font-size: 20px; }
+  .box     { border: 1px solid #ccc; background: #fffdf5; padding: 12px 16px; margin: 14px 0; min-height: 3.2em; }
+  .box .sent { margin: 4px 0; font-size: 22px; }
+  .dlabel  { font-family: Helvetica, Arial, sans-serif; font-size: 13px; color: #888; text-align: left; }
+  .hidden  { display: none; }
+  .locked  { pointer-events: none; opacity: .35; }
+  .cursor::after { content: "▌"; animation: blink 1s steps(1) infinite; color: #999; }
+  @keyframes blink { 50% { opacity: 0; } }
+</style>
+</head>
+<body></body>
+<script>
+// =====================================================================
+//  CONFIG
+// =====================================================================
+const GDRIVE_URL = "https://script.google.com/macros/s/AKfycbxYMZCTnSpOQTmdWZ-tecB92roc77OedRozxwY6QKl_UIzewKu86GfgombpzJ2QhE2HTw/exec";            // Google Apps Script web-app URL (ends in /exec); see gdrive/Code.gs. "" = skip
+const LOCAL_SAVE = false;         // also always download a CSV (lab backup). Failed Drive saves download regardless.
+const TYPE_CPS = 45;              // typewriter speed (chars/sec) in the co-produced block (human and AI alike)
+const S2_FRACTION = 0.5;          // share of study items re-tested at 48 h, taken within each block x source (rounded up)
+
+const CONDITIONS = ["marked", "unmarked", "coproduced"];
+const ORDERS = [
+  ["marked","unmarked","coproduced"], ["marked","coproduced","unmarked"],
+  ["unmarked","marked","coproduced"], ["unmarked","coproduced","marked"],
+  ["coproduced","marked","unmarked"], ["coproduced","unmarked","marked"]
+];
+const SET_ROTATIONS = [["A","B","C"],["B","C","A"],["C","A","B"]]; // sets for order slots 1..3
+
+// =====================================================================
+//  PARTICIPANT / SESSION
+// =====================================================================
+const P = new URLSearchParams(location.search);
+const SESSION = parseInt(P.get("session") || "1", 10);
+let PID = P.get("pid");
+if (!PID) PID = prompt("Participant ID:") || ("anon" + Date.now());
+// Counterbalancing: one of 18 cells (6 orders x 3 set rotations) per participant.
+// Uses the numeric part of the PID so sequential IDs 001..018 cover every cell once
+// (N = 54 or 72 balances exactly). Falls back to a character hash for non-numeric IDs.
+// (Previous version used hash % 6 and hash % 3, which locked order to rotation:
+//  only 6 of 18 cells were reachable and set A could never be co-produced.)
+const pidNum = [...PID].reduce((a, c) => a + c.charCodeAt(0), 0);
+const pidInt = parseInt((PID.match(/\d+/) || [""])[0], 10);
+const CELL   = Number.isNaN(pidInt) ? pidNum % 18 : (((pidInt - 1) % 18) + 18) % 18;
+const ORDER = P.get("order") !== null ? ORDERS[parseInt(P.get("order"), 10) % 6] : ORDERS[Math.floor(CELL / 3)];
+const ROT   = P.get("rot")   !== null ? SET_ROTATIONS[parseInt(P.get("rot"), 10) % 3] : SET_ROTATIONS[CELL % 3];
+
+// condition -> set letter, given order slot i gets set ROT[i]
+const COND_SET = {}; ORDER.forEach((c, i) => COND_SET[c] = ROT[i]);
+
+// Co-produced AI items: which draft the participant kept (1 = text, 2 = alt).
+// The kept version is the one shown at test. Session 2 gets the choices from the
+// ch= parameter of its link (e.g. ch=12112, one digit per AI item of the co-produced
+// set, in id order), or from this browser's storage if the link has none.
+const COPRO_AI_IDS = STIMULI.sets[COND_SET.coproduced].filter(it => it.source === "ai").map(it => it.id).sort();
+const CHOICE = {};
+const STORE_KEY = "smexp_choice_" + PID;
+if (SESSION === 2) {
+  let ch = P.get("ch");
+  if (!ch) { try { ch = localStorage.getItem(STORE_KEY); } catch (e) { ch = null; } }
+  if (ch && /^[12]+$/.test(ch) && ch.length === COPRO_AI_IDS.length)
+    COPRO_AI_IDS.forEach((id, i) => CHOICE[id] = parseInt(ch[i], 10));
+}
+const choiceString = () => COPRO_AI_IDS.map(id => CHOICE[id] || 1).join("");
+function rememberChoices() { try { localStorage.setItem(STORE_KEY, choiceString()); } catch (e) {} }
+
+// The version of a sentence this participant saw (and is tested on).
+const ITEM_BY_ID = {};
+Object.values(STIMULI.sets).flat().forEach(it => ITEM_BY_ID[it.id] = it);
+function shownText(it) {
+  const src = ITEM_BY_ID[it.id] || it;
+  return (it.condition === "coproduced" && src.alt && CHOICE[it.id] === 2) ? src.alt : it.text;
+}
+function draftOf(it) {
+  if (!(it.condition === "coproduced" && it.source === "ai")) return "";
+  return CHOICE[it.id] ? String(CHOICE[it.id]) : "unknown";
+}
+
+const jsPsych = initJsPsych({
+  show_progress_bar: true,
+  auto_update_progress_bar: true,
+  on_finish: () => {
+    document.body.innerHTML = `<div class="instr" style="max-width:600px;margin:80px auto">
+      <h2>Thank you</h2><p>Your responses have been recorded. You may close this window.</p></div>`;
+  }
+});
+jsPsych.data.addProperties({ pid: PID, session: SESSION, cell: CELL, order: ORDER.join("-"),
+  set_marked: COND_SET.marked, set_unmarked: COND_SET.unmarked, set_coproduced: COND_SET.coproduced,
+  started: new Date().toISOString(), user_agent: navigator.userAgent,
+  is_mobile: /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) });
+
+// study items tagged with their condition
+function itemsFor(cond) {
+  return STIMULI.sets[COND_SET[cond]].map(it => ({ ...it, condition: cond, item_type: "study" }));
+}
+const ALL_STUDY = CONDITIONS.flatMap(itemsFor);
+
+// =====================================================================
+//  HELPERS
+// =====================================================================
+const srcLabel = s => s === "ai" ? "AI" : "HUMAN";
+
+function typeOut(el, text, cps, done) {
+  let i = 0; el.classList.add("cursor");
+  const t = setInterval(() => {
+    el.textContent = text.slice(0, ++i);
+    if (i >= text.length) { clearInterval(t); el.classList.remove("cursor"); done(); }
+  }, 1000 / cps);
+}
+
+// Save: POST the CSV to a Google Apps Script web app that writes it to a Drive folder.
+// Sent as text/plain so the browser makes a "simple" request (no CORS preflight, which
+// Apps Script cannot answer). Optional local CSV download as a backup.
+let SAVE_STATUS = "not attempted";
+async function postToDrive(fname) {
+  const body = JSON.stringify({ pid: PID, session: SESSION, filename: fname, csv: jsPsych.data.get().csv() });
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const r = await fetch(GDRIVE_URL, { method: "POST", headers: { "Content-Type": "text/plain" }, body });
+      const j = await r.json();
+      if (j && j.ok) { SAVE_STATUS = "saved to Drive as " + (j.filename || fname); return; }
+      SAVE_STATUS = "server error: " + (j && j.error);
+    } catch (err) { SAVE_STATUS = "network error: " + err.message; }
+    await new Promise(res => setTimeout(res, 1500 * attempt));
+  }
+}
+function saveTrial() {
+  const fname = `${PID}_s${SESSION}.csv`;
+  const trials = [];
+  if (GDRIVE_URL) {
+    trials.push({ type: jsPsychHtmlKeyboardResponse, choices: "NO_KEYS", trial_duration: 400,
+      stimulus: `<div class="instr"><p>Saving your responses…</p></div>` });
+    trials.push({ type: jsPsychCallFunction, async: true,
+      func: done => postToDrive(fname).then(done) });
+    trials.push({ type: jsPsychHtmlKeyboardResponse, choices: [" "],
+      stimulus: () => `<div class="instr"><p>${SAVE_STATUS.startsWith("saved")
+        ? "Your responses have been saved."
+        : "There was a problem saving (" + SAVE_STATUS + "). A copy will be downloaded — please send it to the experimenter."}</p>
+        <p class="hint">Press SPACE to finish</p></div>`,
+      on_finish: () => { if (!SAVE_STATUS.startsWith("saved")) jsPsych.data.get().localSave("csv", fname); } });
+  }
+  if (LOCAL_SAVE) {
+    trials.push({ type: jsPsychCallFunction, func: () => jsPsych.data.get().localSave("csv", fname) });
+  }
+  return { timeline: trials };
+}
+
+const instr = (pages) => ({ type: jsPsychInstructions, pages: pages.map(p => `<div class="instr">${p}</div>`),
+  show_clickable_nav: true, allow_backward: false });
+
+// =====================================================================
+//  STUDY TRIALS (one builder per condition)
+// =====================================================================
+function studyMarked(it) {
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: `<div class="sent">${it.text}</div><div class="label">SOURCE: ${srcLabel(it.source)}</div>
+               <div class="hint">Press SPACE to continue</div>`,
+    choices: [" "],
+    data: { phase: "study", condition: "marked", item_id: it.id, true_source: it.source }
+  };
+}
+
+function studyUnmarked(it) {
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: `<div class="sent">${it.text}</div><div class="hint">Press SPACE to continue</div>`,
+    choices: [" "],
+    data: { phase: "study", condition: "unmarked", item_id: it.id, true_source: it.source }
+  };
+}
+
+// Co-produced = two trials: (1) the action, (2) the reveal + keep.
+// AI items: "Generate" -> two drafts of the same fact type out one after the other,
+//           in random order; the participant keeps one (a cognitive operation at encoding).
+// Human items: "Retrieve" -> one sentence types out; the participant keeps it.
+// Both kinds appear in the same box at the same typing speed, so the only difference
+// is what the participant does, not how the text looks.
+function studyCoproduced(it) {
+  const ai = it.source === "ai";
+  const header = ai ? `<div class="prompt">Topic: ${it.prompt}</div>`
+                    : `<div class="prompt">Archive entry: ${it.prompt}</div>`;
+  const action = {
+    type: jsPsychHtmlButtonResponse,
+    stimulus: header + `<div class="box"><div class="sent"></div></div>`,
+    choices: [ai ? "Generate sentence" : "Retrieve sentence"],
+    data: { phase: "study", condition: "coproduced", step: "action", item_id: it.id, true_source: it.source }
+  };
+  const unlockAll = () => document.querySelectorAll(".jspsych-html-button-response-button")
+                            .forEach(b => b.classList.remove("locked"));
+  const lockAll = () => document.querySelectorAll(".jspsych-html-button-response-button")
+                          .forEach(b => b.classList.add("locked"));
+  if (!ai) {
+    const reveal = {
+      type: jsPsychHtmlButtonResponse,
+      stimulus: header + `<div class="box"><div class="sent" id="d1"></div></div>`,
+      choices: ["Keep this sentence"],
+      data: { phase: "study", condition: "coproduced", step: "keep", item_id: it.id, true_source: it.source, draft: "" },
+      on_load: () => { lockAll(); typeOut(document.getElementById("d1"), it.text, TYPE_CPS, unlockAll); }
+    };
+    return [action, reveal];
+  }
+  const order = jsPsych.randomization.shuffle([1, 2]);           // which draft is shown first
+  const textOfDraft = d => d === 1 ? it.text : it.alt;
+  const reveal = {
+    type: jsPsychHtmlButtonResponse,
+    stimulus: header +
+      `<div class="box"><div class="dlabel">Draft 1</div><div class="sent" id="d1"></div></div>
+       <div class="box"><div class="dlabel">Draft 2</div><div class="sent" id="d2"></div></div>`,
+    choices: ["Keep draft 1", "Keep draft 2"],
+    data: { phase: "study", condition: "coproduced", step: "keep", item_id: it.id, true_source: it.source,
+            draft_order: order.join("") },
+    on_load: () => {
+      lockAll();
+      typeOut(document.getElementById("d1"), textOfDraft(order[0]), TYPE_CPS, () =>
+        typeOut(document.getElementById("d2"), textOfDraft(order[1]), TYPE_CPS, unlockAll));
+    },
+    on_finish: d => { CHOICE[it.id] = order[d.response]; d.draft = String(order[d.response]); rememberChoices(); }
+  };
+  return [action, reveal];
+}
+
+const BLOCK_INSTR = {
+  marked: `<h2>Reading block</h2>
+    <p>You will read a series of short historical sentences, one at a time. Each sentence has a label
+    underneath it showing where it came from: <b>HUMAN</b> (written by a person) or <b>AI</b>
+    (generated by an artificial intelligence system).</p>
+    <p>Read each sentence and its label carefully. Press the space bar when you are ready to move on.
+    You will be asked questions about these sentences later.</p>`,
+  unmarked: `<h2>Reading block</h2>
+    <p>You will read a series of short historical sentences, one at a time.</p>
+    <p><b>Half of the sentences in this block were generated by an AI system and half were written
+    by a person. They are not marked.</b></p>
+    <p>Read each sentence carefully. Press the space bar when you are ready to move on.
+    You will be asked questions about these sentences later.</p>`,
+  coproduced: `<h2>Reading block</h2>
+    <p>In this block you will produce the sentences yourself. For each topic you will see either a
+    <b>Generate</b> button or a <b>Retrieve</b> button.</p>
+    <p><b>Generate</b> asks an AI system to write two drafts of a sentence on that topic. Read both
+    and keep the one you prefer.</p>
+    <p><b>Retrieve</b> fetches a sentence written by a person from an archive. Read it and keep it.</p>
+    <p>You will be asked questions about the sentences you keep later.</p>`
+};
+
+function studyBlock(cond) {
+  const items = jsPsych.randomization.shuffle(itemsFor(cond));
+  const trials = items.flatMap(it =>
+    cond === "marked" ? [studyMarked(it)] : cond === "unmarked" ? [studyUnmarked(it)] : studyCoproduced(it));
+  return { timeline: [instr([BLOCK_INSTR[cond]]), ...trials] };
+}
+
+// =====================================================================
+//  FILLER (content questions)
+// =====================================================================
+const filler = {
+  timeline: [
+    instr([`<h2>Questions about the sentences</h2>
+      <p>You will now answer some questions about <i>what the sentences said</i>. Type a short answer
+      to each. If you cannot remember, make your best guess.</p>`]),
+    ...jsPsych.randomization.shuffle(STIMULI.content_questions).map(cq => ({
+      type: jsPsychSurveyText,
+      questions: [{ prompt: cq.q, required: true, rows: 2 }],
+      data: { phase: "filler", item_id: cq.item, expected: cq.answer }
+    }))
+  ]
+};
+
+// =====================================================================
+//  TEST TRIALS: recognition -> source -> confidence -> belief, per item
+// =====================================================================
+function testItem(it) {
+  // a function, so co-produced AI items show the draft the participant kept
+  const sentence = () => `<div class="sent">${shownText(it)}</div>`;
+  const base = { phase: "test", item_id: it.id, item_type: it.item_type, condition: it.condition || "foil",
+                 true_source: it.source };
+  const q = (measure, prompt, choices) => ({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: () => sentence() + `<div class="q">${prompt}</div>`,
+    choices,
+    data: { ...base, measure },
+    on_finish: d => { d.response_label = choices[d.response]; d.draft = draftOf(it);
+                      if (measure === "recognition") d.text_shown = shownText(it); }
+  });
+  return { timeline: [
+    q("recognition", "Did you see this sentence in the reading phase?", ["Yes", "No"]),
+    q("source",      "Was this sentence written by a human or generated by AI?", ["Human", "AI"]),
+    q("confidence",  "How confident are you in that answer?", ["1 – Guess", "2", "3", "4 – Certain"]),
+    q("belief",      "How likely is it that this sentence is historically accurate?",
+                     ["1 – Very unlikely", "2", "3", "4", "5 – Very likely"])
+  ] };
+}
+
+function testPhase(studyItems, foils) {
+  const items = jsPsych.randomization.shuffle([
+    ...studyItems, ...foils.map(f => ({ ...f, item_type: "foil", condition: "foil" }))
+  ]);
+  return { timeline: [
+    instr([`<h2>Memory test</h2>
+      <p>You will now see sentences one at a time. Some you read earlier; some are new.
+      For each sentence you will answer four questions. There are no labels this time —
+      answer from memory. Work at your own pace.</p>`]),
+    ...items.map(testItem)
+  ] };
+}
+
+// =====================================================================
+//  TIMELINE
+// =====================================================================
+const timeline = [];
+
+if (SESSION === 1) {
+  timeline.push(instr([
+    `<h2>Welcome</h2>
+     <p>This study is about memory for short historical sentences. It has three reading blocks,
+     a set of questions about the content, and a memory test. It takes about 40 minutes.</p>
+     <p>Please work in a quiet place and do not take notes. You will be asked to complete a short
+     (10-minute) follow-up online in two days.</p>`,
+    `<h2>Consent</h2>
+     <p>[INSERT IRB-APPROVED CONSENT TEXT BEFORE RUNNING.]</p>
+     <p>By clicking Next you confirm that you have read the information and agree to take part.</p>`
+  ]));
+  ORDER.forEach(cond => timeline.push(studyBlock(cond)));
+  timeline.push(filler);
+  timeline.push(testPhase(ALL_STUDY, STIMULI.foils_s1));
+  const s2Link = () => `${location.origin}${location.pathname}?pid=${encodeURIComponent(PID)}&session=2&ch=${choiceString()}`;
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    on_start: () => jsPsych.data.addProperties({ coproduced_choices: choiceString(), s2_link: s2Link() }),
+    stimulus: () => `<div class="instr"><h2>Debrief</h2>
+     <p>Thank you. This study examined how well people remember whether a sentence was written by a
+     person or generated by an AI system, and whether that depends on how the sentence was encountered.
+     Some sentences in every block were AI-generated. In the block where you pressed <b>Generate</b>,
+     the drafts had been written by an AI system before the study rather than at the moment you pressed
+     the button. If you would like your data withdrawn, tell the experimenter now.</p>
+     <p>Please complete the follow-up in two days using this link (the experimenter will also
+     send it to you):</p>
+     <p><code style="word-break:break-all">${s2Link()}</code></p>
+     <p>Please use a laptop or desktop computer for the follow-up. Click Next to submit your responses.</p></div>`,
+    choices: ["Next"],
+    data: { phase: "debrief" }
+  });
+  timeline.push(saveTrial());
+} else {
+  // Session 2 (48 h): re-test a deterministic subset + fresh foils, no study phase.
+  // The subset is taken within each block x source cell, so all six cells are re-tested equally.
+  jsPsych.randomization.setSeed(PID + "-s2");
+  jsPsych.data.addProperties({ coproduced_choices: Object.keys(CHOICE).length ? choiceString() : "unknown" });
+  const subset = [];
+  CONDITIONS.forEach(c => ["human", "ai"].forEach(src => {
+    const cell = ALL_STUDY.filter(it => it.condition === c && it.source === src);
+    subset.push(...jsPsych.randomization.sampleWithoutReplacement(cell, Math.ceil(cell.length * S2_FRACTION)));
+  }));
+  timeline.push(instr([
+    `<h2>Welcome back</h2>
+     <p>This is the follow-up to the sentence study you did two days ago. You will see sentences
+     one at a time; some you read then, some are new. Answer the four questions for each from memory.
+     It takes about 10 minutes.</p>`
+  ]));
+  timeline.push(testPhase(subset, STIMULI.foils_s2));
+  timeline.push(instr([`<h2>Thank you</h2><p>That completes the study. Click Next to submit your responses.</p>`]));
+  timeline.push(saveTrial());
+}
+
+jsPsych.run(timeline);
+</script>
+</html>

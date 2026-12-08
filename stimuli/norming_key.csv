@@ -1,0 +1,58 @@
+no,item_id,true_source,role,words
+1,F201,human,foil,25
+2,C08,ai,study,24
+3,S04,ai,spare,25
+4,F104,ai,foil,23
+5,A06_alt,ai,study-alt draft,24
+6,B01,human,study,22
+7,A07,human,study,22
+8,A05,human,study,27
+9,B02_alt,ai,study-alt draft,27
+10,A09,human,study,23
+11,B04,ai,study,24
+12,B07,human,study,26
+13,C08_alt,ai,study-alt draft,23
+14,A08_alt,ai,study-alt draft,24
+15,C09,human,study,25
+16,C04_alt,ai,study-alt draft,25
+17,B08_alt,ai,study-alt draft,25
+18,A01,human,study,26
+19,A04_alt,ai,study-alt draft,23
+20,A02,ai,study,22
+21,C02,ai,study,26
+22,B05,human,study,23
+23,B03,human,study,30
+24,C06,ai,study,25
+25,F101,human,foil,23
+26,B09,human,study,26
+27,B10_alt,ai,study-alt draft,26
+28,S01,ai,spare,24
+29,S03,ai,spare,24
+30,B06,ai,study,26
+31,F204,ai,foil,23
+32,C01,human,study,25
+33,A10,ai,study,28
+34,A03,human,study,22
+35,A04,ai,study,24
+36,F202,ai,foil,24
+37,B08,ai,study,22
+38,F102,ai,foil,22
+39,C05,human,study,25
+40,B02,ai,study,24
+41,F103,human,foil,25
+42,C10_alt,ai,study-alt draft,26
+43,F203,human,foil,25
+44,C03,human,study,30
+45,C06_alt,ai,study-alt draft,26
+46,A10_alt,ai,study-alt draft,28
+47,B10,ai,study,27
+48,C07,human,study,19
+49,A06,ai,study,24
+50,B04_alt,ai,study-alt draft,26
+51,B06_alt,ai,study-alt draft,27
+52,S02,ai,spare,24
+53,C04,ai,study,26
+54,A02_alt,ai,study-alt draft,25
+55,C10,ai,study,24
+56,A08,ai,study,24
+57,C02_alt,ai,study-alt draft,23
